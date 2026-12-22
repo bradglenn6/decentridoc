@@ -1,0 +1,287 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zrolabz.com/schemas/decentridoc/ir8536-v1.json",
+  "title": "DecentriDoc NIST IR 8536 Provenance Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordId",
+    "createdAt",
+    "decisionContext",
+    "artifact",
+    "lifecycle",
+    "attribution",
+    "predecessors"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0-ir8536"
+    },
+    "recordId": {
+      "type": "string",
+      "pattern": "^ddoc-[0-9]{4}-[a-z0-9]+-[0-9]{3,}$",
+      "description": "Unique DecentriDoc record identifier (e.g., ddoc-2026-arb-001)."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decisionContext": {
+      "type": "object",
+      "description": "NIST IR 8536 Principle 1: Declares the specific SCRM or compliance decision this record supports.",
+      "additionalProperties": false,
+      "required": ["purpose", "riskTier"],
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 256
+        },
+        "riskTier": {
+          "type": "string",
+          "enum": ["LOW", "MODERATE", "HIGH", "CRITICAL"]
+        },
+        "policyRef": {
+          "type": "string",
+          "description": "Optional URI or OPA Rego bundle hash governing this record."
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "description": "Core encrypted BioIP payload bindings compatible with BioIPRegistry and verify-bioip.ts.",
+      "additionalProperties": false,
+      "required": ["forensicHash", "ciphertextHash", "encryption", "payloadCid"],
+      "properties": {
+        "forensicHash": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{64}$",
+          "description": "SHA-256 hash of the plaintext artifact prior to encryption."
+        },
+        "ciphertextHash": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{64}$",
+          "description": "SHA-256 hash of the encrypted ciphertext pinned to IPFS."
+        },
+        "encryption": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cipher", "kem"],
+          "properties": {
+            "cipher": {
+              "type": "string",
+              "enum": ["ChaCha20-Poly1305", "AES-256-GCM"]
+            },
+            "kem": {
+              "type": "string",
+              "enum": ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024", "NONE"]
+            }
+          }
+        },
+        "payloadCid": {
+          "type": "string",
+          "minLength": 10,
+          "description": "IPFS CIDv1 pointing to the encrypted payload."
+        },
+        "physicalAnchor": {
+          "type": "object",
+          "description": "Optional NIST IR 8536 Principle 8 cyber-physical binding.",
+          "additionalProperties": false,
+          "required": ["anchorType", "anchorHash"],
+          "properties": {
+            "anchorType": {
+              "type": "string",
+              "enum": ["NFC_TAG", "QR_SEAL", "PUF_SILICON", "LAB_SAMPLE_BARCODE"]
+            },
+            "anchorHash": {
+              "type": "string",
+              "pattern": "^0x[a-fA-F0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "description": "NIST IR 8536 Principle 6: Append-only state machine for non-pausable on-chain registries.",
+      "additionalProperties": false,
+      "required": ["eventType"],
+      "properties": {
+        "eventType": {
+          "type": "string",
+          "enum": ["CREATE", "AMEND", "REVOKE", "KEY_ROTATE"]
+        },
+        "supersedesRecordId": {
+          "type": ["string", "null"],
+          "pattern": "^ddoc-[0-9]{4}-[a-z0-9]+-[0-9]{3,}$"
+        },
+        "supersedesCid": {
+          "type": ["string", "null"],
+          "minLength": 10
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "eventType": { "not": { "const": "CREATE" } } }
+          },
+          "then": {
+            "required": ["supersedesRecordId", "supersedesCid", "reason"],
+            "properties": {
+              "supersedesRecordId": { "type": "string" },
+              "supersedesCid": { "type": "string" }
+            }
+          }
+        }
+      ]
+    },
+    "attribution": {
+      "type": "object",
+      "description": "NIST IR 8536 Principle 7: Verifiable legal-entity attribution bound via FIPS 204 ML-DSA.",
+      "additionalProperties": false,
+      "required": ["entity", "walletAddress", "pqcSignature"],
+      "properties": {
+        "entity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["identifierType", "identifierValue", "legalName"],
+          "properties": {
+            "identifierType": {
+              "type": "string",
+              "enum": ["LEI", "UEI", "GLN", "ROR", "ORCID"]
+            },
+            "identifierValue": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 64
+            },
+            "legalName": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 256
+            }
+          }
+        },
+        "walletAddress": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{40}$",
+          "description": "Arbitrum One address submitting the anchor transaction."
+        },
+        "pqcSignature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["algorithm", "publicKeyHex", "signatureHex", "signedCanonicalHash"],
+          "properties": {
+            "algorithm": {
+              "type": "string",
+              "enum": ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]
+            },
+            "publicKeyHex": {
+              "type": "string",
+              "pattern": "^0x[a-fA-F0-9]+$"
+            },
+            "signatureHex": {
+              "type": "string",
+              "pattern": "^0x[a-fA-F0-9]+$"
+            },
+            "signedCanonicalHash": {
+              "type": "string",
+              "pattern": "^0x[a-fA-F0-9]{64}$",
+              "description": "SHA-256 of canonicalized manifest excluding the pqcSignature object."
+            }
+          }
+        }
+      }
+    },
+    "predecessors": {
+      "type": "array",
+      "description": "NIST IR 8536 Principles 4, 5, and 9: Federated predecessor links with explicit gap signaling.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["relationship", "disclosureState"],
+        "properties": {
+          "relationship": {
+            "type": "string",
+            "enum": ["DERIVED_FROM", "COMPOSED_OF", "VALIDATED_BY", "SUPERSEDES"]
+          },
+          "disclosureState": {
+            "type": "string",
+            "enum": ["AVAILABLE", "WITHHELD_IP", "UNKNOWN_UPSTREAM", "ANALOG_BOUNDARY"]
+          },
+          "recordId": {
+            "type": ["string", "null"]
+          },
+          "location": {
+            "type": ["string", "null"],
+            "description": "Targeted retrieval pointer (ipfs://..., https://..., or arb1://...)."
+          },
+          "hash": {
+            "type": ["string", "null"],
+            "pattern": "^0x[a-fA-F0-9]{64}$"
+          },
+          "pqcSig": {
+            "type": ["string", "null"],
+            "pattern": "^0x[a-fA-F0-9]+$",
+            "description": "Optional upstream ML-DSA signature over the predecessor hash."
+          },
+          "alternativeEvidence": {
+            "type": "object",
+            "description": "Principle 4: Gated or third-party attestation when primary artifact is WITHHELD_IP or ANALOG_BOUNDARY.",
+            "additionalProperties": false,
+            "required": ["evidenceType", "location", "hash"],
+            "properties": {
+              "evidenceType": {
+                "type": "string",
+                "enum": ["THIRD_PARTY_AUDIT", "ZK_PROOF", "LAB_ATTESTATION", "REDACTION_SUMMARY"]
+              },
+              "location": { "type": "string" },
+              "hash": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" }
+            }
+          },
+          "gapNote": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "disclosureState": { "const": "AVAILABLE" } }
+            },
+            "then": {
+              "required": ["location", "hash"],
+              "properties": {
+                "location": { "type": "string" },
+                "hash": { "type": "string" }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "description": "Optional on-chain binding metadata populated post-confirmation or pre-computed.",
+      "additionalProperties": false,
+      "required": ["chainId", "contractAddress"],
+      "properties": {
+        "chainId": { "type": "integer", "const": 42161 },
+        "contractAddress": {
+          "type": "string",
+          "pattern": "^0x[a-fA-F0-9]{40}$"
+        },
+        "txHash": {
+          "type": ["string", "null"],
+          "pattern": "^0x[a-fA-F0-9]{64}$"
+        }
+      }
+    }
+  }
+}
