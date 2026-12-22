@@ -11,8 +11,15 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { arbitrum, arbitrumSepolia, base, baseSepolia } from 'viem/chains';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import 'dotenv/config';
-import { pinBioIpMetadata, pinFileToIpfs, sha256Hex } from './pinata';
+import {
+  canonicalizeJson,
+  pinBioIpMetadata,
+  pinFileToIpfs,
+  sha256Hex,
+} from './scripts/pinata';
+import { verifyIr8536AndPqc } from './scripts/verify-bioip';
 
 const CHAINS: Record<string, { chain: Chain; defaultRpc: string; explorer: string }> = {
   base: { chain: base, defaultRpc: 'https://mainnet.base.org', explorer: 'https://basescan.org' },
@@ -20,6 +27,12 @@ const CHAINS: Record<string, { chain: Chain; defaultRpc: string; explorer: strin
   baseSepolia: { chain: baseSepolia, defaultRpc: 'https://sepolia.base.org', explorer: 'https://sepolia.basescan.org' },
   arbitrumSepolia: { chain: arbitrumSepolia, defaultRpc: 'https://sepolia-rollup.arbitrum.io/rpc', explorer: 'https://sepolia.arbiscan.io' },
 };
+
+const bytesToHex = (bytes: Uint8Array): `0x${string}` =>
+  `0x${Buffer.from(bytes).toString('hex')}`;
+
+const hexToBytes = (hex: string): Uint8Array =>
+  Uint8Array.from(Buffer.from(hex.trim().replace(/^0x/, ''), 'hex'));
 
 function parseCliArgs() {
   const args = process.argv.slice(2);
@@ -29,6 +42,32 @@ function parseCliArgs() {
     throw new Error('Pass an encrypted BioIP file path: npx tsx anchor-evm.ts ./file.enc [--dry-run]');
   }
   return { dryRun, artifactPath };
+}
+
+function loadMlDsa65Keypair(dryRun: boolean): {
+  publicKey: Uint8Array;
+  secretKey: Uint8Array;
+  ephemeral: boolean;
+} {
+  const pubHex = process.env.ML_DSA_65_PUBLIC_KEY_HEX?.trim();
+  const secHex = process.env.ML_DSA_65_SECRET_KEY_HEX?.trim();
+
+  if (pubHex && secHex) {
+    return {
+      publicKey: hexToBytes(pubHex),
+      secretKey: hexToBytes(secHex),
+      ephemeral: false,
+    };
+  }
+
+  if (!dryRun) {
+    throw new Error(
+      'Missing ML_DSA_65_PUBLIC_KEY_HEX / ML_DSA_65_SECRET_KEY_HEX in .env (required for LIVE anchoring).'
+    );
+  }
+
+  const kp = ml_dsa65.keygen();
+  return { ...kp, ephemeral: true };
 }
 
 async function anchorEvm() {
@@ -48,7 +87,7 @@ async function anchorEvm() {
 
   const rpcUrl = process.env.EVM_RPC_URL || target.defaultRpc;
   const registryAddress = (process.env.BIOIP_REGISTRY_ADDRESS || deployment.contractAddress) as Hex;
-  const documentId = process.env.BIOIP_DOCUMENT_ID || 'ddoc-2026-evm-001';
+  const documentId = process.env.BIOIP_DOCUMENT_ID || 'ddoc-2026-arb-002';
   const nonCommercialAllowed = true;
   const commercialRevShareBps = Number(process.env.COMMERCIAL_REV_SHARE_BPS || '500'); // 5.00%
 
@@ -62,9 +101,12 @@ async function anchorEvm() {
     publicClient.getGasPrice(),
   ]);
 
+  const mlDsaKeys = loadMlDsa65Keypair(dryRun);
+
   console.log(`${target.chain.name} Pre-Flight Check:`);
-  console.log(`Mode          : ${dryRun ? 'DRY-RUN (no tx broadcast)' : 'LIVE'}`);
+  console.log(`Mode          : ${dryRun ? 'DRY-RUN (no Pinata upload, no tx broadcast)' : 'LIVE'}`);
   console.log(`Wallet        : ${account.address}`);
+  console.log(`PQC Key       : ML-DSA-65 (${mlDsaKeys.ephemeral ? 'ephemeral dry-run key' : 'loaded from .env'})`);
   console.log(`Chain ID      : ${chainId}`);
   console.log(`Registry      : ${registryAddress}`);
   console.log(`ETH Balance   : ${formatEther(balanceWei)} ETH`);
@@ -74,63 +116,144 @@ async function anchorEvm() {
     throw new Error(`Zero ETH balance on ${target.chain.name}. Fund ${account.address} or use --dry-run.`);
   }
 
-  // 2. Pin encrypted BioIP file via existing pinata.ts
-  const pinnedFile = await pinFileToIpfs(artifactPath, `${documentId}-artifact`);
-  console.log('\nPinned Encrypted Artifact to IPFS:');
-  console.log(`Storage URI   : ${pinnedFile.uri}`);
-  console.log(`Cipher Hash   : ${pinnedFile.hash}`);
+  // 2. Hash (or pin) encrypted BioIP artifact
+  let storageUri: string;
+  let payloadCid: string;
+  let ciphertextHash: `0x${string}`;
 
-  // 3. Build & canonically hash BioIP payload
+  if (dryRun) {
+    const fileBytes = new Uint8Array(await readFile(artifactPath));
+    ciphertextHash = sha256Hex(fileBytes) as `0x${string}`;
+    payloadCid = 'bafybeidryrunplaceholder0000000000000000000000000000000000';
+    storageUri = `ipfs://${payloadCid}`;
+    console.log('\n[DRY-RUN] Hashed Encrypted Artifact Locally:');
+  } else {
+    const pinnedFile = await pinFileToIpfs(artifactPath, `${documentId}-artifact`);
+    storageUri = pinnedFile.uri;
+    payloadCid = pinnedFile.uri.replace(/^ipfs:\/\//, '');
+    ciphertextHash = pinnedFile.hash as `0x${string}`;
+    console.log('\nPinned Encrypted Artifact to IPFS:');
+  }
+  console.log(`Storage URI   : ${storageUri}`);
+  console.log(`Cipher Hash   : ${ciphertextHash}`);
+
+  // 3. Compute canonical forensicHash over BioIP payload envelope
+  const createdAt = new Date().toISOString();
   const decentriDocPayload = {
     schema: 'decentridoc.bioip.v1',
     documentId,
-    title: 'Verified DecentriDoc BioIP Record',
+    title: process.env.BIOIP_TITLE || 'Verified DecentriDoc BioIP Record',
     creator: account.address,
-    createdAt: new Date().toISOString(),
-    storagePointer: pinnedFile.uri,
-    ciphertextHash: pinnedFile.hash,
+    createdAt,
+    storagePointer: storageUri,
+    ciphertextHash,
     encryption: 'ChaCha20-Poly1305',
     licensing: {
       nonCommercialAllowed,
       commercialRevShareBps,
     },
   };
+  const forensicHash = sha256Hex(canonicalizeJson(decentriDocPayload)) as `0x${string}`;
 
-  const forensicHash = sha256Hex(decentriDocPayload);
+  // 4. Build NIST IR 8536 manifest & sign canonical hash with ML-DSA-65
+  const supersedesRecordId = process.env.BIOIP_SUPERSEDES_RECORD_ID?.trim() || null;
+  const supersedesCid = process.env.BIOIP_SUPERSEDES_CID?.trim() || null;
+  const isAmend = Boolean(supersedesRecordId && supersedesCid);
 
-  // 4. Pin IPA & NFT metadata JSON via existing pinata.ts
-  const ipaMetadata = {
-    name: decentriDocPayload.title,
-    description: `Anchored DecentriDoc BioIP asset on ${target.chain.name}.`,
-    image: 'https://zrolabz.com/assets/decentridoc-badge.png',
-    attributes: [
-      { trait_type: 'Protocol', value: 'DecentriDoc' },
-      { trait_type: 'Forensic Hash', value: forensicHash },
-      { trait_type: 'Ciphertext Hash', value: pinnedFile.hash },
-      { trait_type: 'Storage Pointer', value: pinnedFile.uri },
-      { trait_type: 'Encryption', value: decentriDocPayload.encryption },
-      { trait_type: 'Commercial RevShare (bps)', value: commercialRevShareBps },
-    ],
+  const unsignedManifest = {
+    schemaVersion: '1.0.0-ir8536' as const,
+    recordId: documentId,
+    createdAt,
+    decisionContext: {
+      purpose:
+        process.env.BIOIP_PURPOSE ||
+        'Post-quantum verifiable BioIP provenance record anchored on Arbitrum One',
+      riskTier: (process.env.BIOIP_RISK_TIER || 'HIGH') as 'LOW' | 'MEDIUM' | 'HIGH',
+    },
+    artifact: {
+      forensicHash,
+      ciphertextHash,
+      encryption: {
+        cipher: 'ChaCha20-Poly1305',
+        kem: 'ML-KEM-512',
+      },
+      payloadCid,
+    },
+    lifecycle: isAmend
+      ? {
+          eventType: 'AMEND' as const,
+          supersedesRecordId,
+          supersedesCid,
+          reason:
+            process.env.BIOIP_AMEND_REASON ||
+            'Amending prior BioIP record with NIST IR 8536 + ML-DSA-65 provenance',
+        }
+      : {
+          eventType: 'CREATE' as const,
+          supersedesRecordId: null,
+        },
+    attribution: {
+      entity: {
+        identifierType: 'ORCID',
+        identifierValue: process.env.BIOIP_ENTITY_ORCID || '0000-0002-5071-9051',
+        legalName: process.env.BIOIP_ENTITY_NAME || 'ZeroLabz',
+      },
+      walletAddress: account.address,
+    },
+    predecessors: isAmend
+      ? [
+          {
+            relationship: 'SUPERSEDES',
+            disclosureState: 'AVAILABLE' as const,
+            recordId: supersedesRecordId,
+            location: `ipfs://${supersedesCid}`,
+            hash: process.env.BIOIP_SUPERSEDES_HASH || null,
+          },
+        ]
+      : [],
+    anchor: {
+      chainId,
+      contractAddress: registryAddress,
+      txHash: null,
+    },
   };
 
-  const nftMetadata = {
-    name: `DecentriDoc #${documentId}`,
-    description: 'BioIP provenance record anchored via ZeroLabz DecentriDoc.',
-    image: ipaMetadata.image,
+  const signedCanonicalHash = sha256Hex(canonicalizeJson(unsignedManifest));
+  const sigBytes = ml_dsa65.sign(hexToBytes(signedCanonicalHash), mlDsaKeys.secretKey);
+
+  const signedManifest = {
+    ...unsignedManifest,
+    attribution: {
+      ...unsignedManifest.attribution,
+      pqcSignature: {
+        algorithm: 'ML-DSA-65' as const,
+        publicKeyHex: bytesToHex(mlDsaKeys.publicKey),
+        signatureHex: bytesToHex(sigBytes),
+        signedCanonicalHash,
+      },
+    },
   };
 
-  const pinned = await pinBioIpMetadata(ipaMetadata, nftMetadata, documentId);
-  console.log('\nPinned Metadata to IPFS:');
-  console.log(`IPA URI       : ${pinned.ipMetadataURI}`);
-  console.log(`IPA Hash      : ${pinned.ipMetadataHash}`);
+  // Self-verify schema + canonical boundary + ML-DSA-65 signature before pinning
+  verifyIr8536AndPqc(signedManifest);
+  console.log('\n[PASS] Local NIST IR 8536 + ML-DSA-65 self-verification passed.');
+
+  // 5. Validate & pin IR 8536 manifest via scripts/pinata.ts
+  const pinned = await pinBioIpMetadata(signedManifest, { dryRun });
+  const ipMetadataHash = pinned.manifestHash as `0x${string}`;
+  const ipMetadataURI = pinned.uri || `ipfs://${pinned.cid}`;
+
+  console.log(dryRun ? '\n[DRY-RUN] Validated IR 8536 Manifest:' : '\nPinned IR 8536 Manifest to IPFS:');
+  console.log(`Manifest URI  : ${ipMetadataURI}`);
+  console.log(`Manifest Hash : ${ipMetadataHash}`);
   console.log(`Forensic Hash : ${forensicHash}`);
 
   if (dryRun) {
-    console.log('\nDry-Run Complete — No transaction sent.');
+    console.log('\nDry-Run Complete — No Pinata upload or transaction sent.');
     return;
   }
 
-  // 5. Simulate & broadcast anchorBioIP
+  // 6. Simulate & broadcast anchorBioIP
   const { request } = await publicClient.simulateContract({
     address: registryAddress,
     abi: deployment.abi,
@@ -139,10 +262,10 @@ async function anchorEvm() {
     args: [
       documentId,
       forensicHash,
-      pinnedFile.hash,
-      pinned.ipMetadataHash,
-      pinnedFile.uri,
-      pinned.ipMetadataURI,
+      ciphertextHash,
+      ipMetadataHash,
+      storageUri,
+      ipMetadataURI,
       nonCommercialAllowed,
       commercialRevShareBps,
     ],
@@ -160,7 +283,7 @@ async function anchorEvm() {
         topics: log.topics,
       });
       if (decoded.eventName === 'BioIPAnchored') {
-        recordId = String((decoded.args as any).recordId);
+        recordId = String((decoded.args as { recordId: bigint }).recordId);
       }
     } catch {
       // ignore non-matching logs
