@@ -131,7 +131,7 @@ async function anchorEvm() {
     const pinnedFile = await pinFileToIpfs(artifactPath, `${documentId}-artifact`);
     storageUri = pinnedFile.uri;
     payloadCid = pinnedFile.uri.replace(/^ipfs:\/\//, '');
-    ciphertextHash = pinnedFile.hash as `0x${string}`;
+    ciphertextHash = sha256Hex(new Uint8Array(await readFile(artifactPath))) as `0x${string}`;
     console.log('\nPinned Encrypted Artifact to IPFS:');
   }
   console.log(`Storage URI   : ${storageUri}`);
