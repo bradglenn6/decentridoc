@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import { createPublicClient, http, parseAbi, type Address } from 'viem';
@@ -389,7 +391,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('Verification error:', err);
-  process.exitCode = 1;
-});
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  resolve(process.argv[1]).toLowerCase() ===
+    resolve(fileURLToPath(import.meta.url)).toLowerCase();
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('Verification error:', err);
+    process.exitCode = 1;
+  });
+}
