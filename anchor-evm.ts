@@ -116,6 +116,16 @@ async function anchorEvm() {
     throw new Error(`Zero ETH balance on ${target.chain.name}. Fund ${account.address} or use --dry-run.`);
   }
 
+  const supersedesRecordId = process.env.BIOIP_SUPERSEDES_RECORD_ID?.trim() || null;
+  const supersedesCid = process.env.BIOIP_SUPERSEDES_CID?.trim() || null;
+  const isAmend = Boolean(supersedesRecordId && supersedesCid);
+
+  if (Boolean(supersedesRecordId) !== Boolean(supersedesCid)) {
+    throw new Error(
+      'AMEND mode requires both BIOIP_SUPERSEDES_RECORD_ID and BIOIP_SUPERSEDES_CID.'
+    );
+  }
+
   // 2. Hash (or pin) encrypted BioIP artifact
   let storageUri: string;
   let payloadCid: string;
@@ -156,9 +166,6 @@ async function anchorEvm() {
   const forensicHash = sha256Hex(canonicalizeJson(decentriDocPayload)) as `0x${string}`;
 
   // 4. Build NIST IR 8536 manifest & sign canonical hash with ML-DSA-65
-  const supersedesRecordId = process.env.BIOIP_SUPERSEDES_RECORD_ID?.trim() || null;
-  const supersedesCid = process.env.BIOIP_SUPERSEDES_CID?.trim() || null;
-  const isAmend = Boolean(supersedesRecordId && supersedesCid);
 
   const unsignedManifest = {
     schemaVersion: '1.0.0-ir8536' as const,

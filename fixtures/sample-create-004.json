@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0-ir8536",
+  "recordId": "ddoc-2026-arb-004",
+  "createdAt": "2026-12-28T09:05:00Z",
+  "decisionContext": {
+    "purpose": "Pre-anchor validation smoke test for DecentriDoc BioIP provenance",
+    "riskTier": "HIGH"
+  },
+  "artifact": {
+    "forensicHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+    "ciphertextHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+    "encryption": {
+      "cipher": "ChaCha20-Poly1305",
+      "kem": "ML-KEM-512"
+    },
+    "payloadCid": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+  },
+  "lifecycle": {
+    "eventType": "CREATE"
+  },
+  "attribution": {
+    "entity": {
+      "identifierType": "ORCID",
+      "identifierValue": "0000-0002-5071-9051",
+      "legalName": "ZeroLabz"
+    },
+    "walletAddress": "0x000000000000000000000000000000000000dEaD",
+    "pqcSignature": {
+      "algorithm": "ML-DSA-65",
+      "publicKeyHex": "0xabcd1234",
+      "signatureHex": "0xdeadbeef",
+      "signedCanonicalHash": "0x3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  },
+  "predecessors": [],
+  "anchor": {
+    "chainId": 42161,
+    "contractAddress": "0x1c820680826583681b457bfd4702e2e1314f8c83",
+    "txHash": null
+  }
+}

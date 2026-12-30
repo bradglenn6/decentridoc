@@ -1,22 +1,18 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# DecentriDoc
 
-# Run and deploy your AI Studio app
+Post-quantum verifiable BioIP provenance and on-chain anchoring powered by **NIST IR 8536** schema validation, **ML-DSA-65** signatures, **ChaCha20-Poly1305** encrypted artifacts on IPFS, and **Arbitrum One** (`BioIPRegistry`).
 
-This contains everything you need to run your app locally.
+## Repository Structure
 
-View your app in AI Studio: https://ai.studio/apps/8a177f21-1d64-4ee3-8f33-2870d628b3d3
+- `anchor-evm.ts` — Pre-flight checks, local `AMEND` env validation, NIST IR 8536 + ML-DSA-65 self-verification, IPFS pinning, and `anchorBioIP` transaction broadcast.
+- `scripts/pinata.ts` — Canonical JSON serialization (`canonicalizeJson`), SHA-256 hashing, and Pinata IPFS pinning.
+- `scripts/verify-bioip.ts` — End-to-end verification of on-chain `BioIPRegistry` records against IPFS metadata and ML-DSA-65 signatures.
+- `schemas/` — NIST IR 8536 JSON Schema definitions.
+- `registry-deployment.json` — Deployed `BioIPRegistry` contract address, ABI, and chain configuration.
 
-## Run Locally
+## Quick Start
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+### 1. Dry-Run (No Pinata Upload, No Transaction)
 
-
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+```powershell
+npx tsx anchor-evm.ts ./test-bioip.enc --dry-run

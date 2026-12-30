@@ -6,3 +6,4 @@ node_modules/
 *.enc
 dist/
 *.lnk
+__pycache__/
